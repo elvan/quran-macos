@@ -7,9 +7,22 @@ The Makefile exposes explicit targets for each sync mode:
 - no sync: `make build-no-sync`, `make test-no-sync`, `make build-example-no-sync`, `make run-example-no-sync`
 - sync enabled: `make build-sync`, `make test-sync`, `make build-example-sync`, `make run-example-sync`
 - local sync: `make build-mobile-sync-spm`, `make build-sync-local-debug`, `make test-sync-local-debug`, `make build-example-sync-local-debug`, `make run-example-sync-local-debug`
-- SwiftFormat: `make format-lint`
+- SwiftFormat: `make format-lint` checks formatting plus the Kotlin-interop and SF Symbol lints; `make format-autocorrect` applies formatting
+- SwiftUI previews: `make preview f=<FileName>` runs a file's `#Preview`s on a simulator (see `Documentation/Previews.md`)
+- What's New: `make run-example-no-sync-whats-new` and `make run-example-sync-whats-new` launch the example app showing the What's New screen
 
 Package build targets honor `TARGET` as a scheme override, such as `make build-no-sync TARGET=NoorUI`. Package test targets always use the `QuranEngine-Package` scheme. Omit `TARGET` to run its full test plan, or set a production or test target to filter the run, such as `make test-sync TARGET=AyahMenuFeature` or `make test-sync TARGET=AyahMenuFeatureTests`. Keep every package test target in `QuranEngine-Package.xctestplan`. Ambient `QURAN_SYNC` may be set or unset through `launchctl`, so always use an explicit sync-mode target.
+
+`TARGET` selects only a whole test target: a value that does not end in `Tests` gets `Tests` appended. To run one test class or method, call `xcodebuild` as the Makefile does, with the sync mode set explicitly:
+
+```sh
+set -o pipefail; env QURAN_SYNC= xcrun xcodebuild -derivedDataPath .build/DerivedData/no-sync \
+  test -scheme QuranEngine-Package -sdk iphonesimulator -destination "name=iPhone 17e,OS=latest" \
+  -only-testing:AyahMenuFeatureTests/AyahMenuViewModelTests/test_bookmark_requestsEditorForCrossSuraSelection \
+  2>&1 | xcbeautify
+```
+
+For the sync build, use `env QURAN_SYNC=QURAN_SYNC` and `.build/DerivedData/sync`. Each mode keeps its own derived data, so switching modes does not force a full rebuild.
 
 Hangs fail fast: the test plan gives each test 60 s (a test may raise its `executionTimeAllowance` up to 300 s; XCTest then kills it with a spindump and runs the rest), and `make test-*` kills the whole xcodebuild process group after `TEST_TIMEOUT` minutes (default 40, build included), such as `make test-no-sync TEST_TIMEOUT=60`.
 
@@ -23,7 +36,9 @@ Keeping these commands green locally should keep the CI workflow green as well.
 
 - Respect target layers: `Core`/`Model` stay foundational, `Data` owns persistence/network implementations, `Domain` owns business services, `Features` own UI workflows, and `Example` wires concrete dependencies.
 - Avoid dependency direction reversals. Lower layers should not import feature/app targets.
-- Add new modules through the `Package.swift` target helpers and keep dependencies explicit.
+- Add new modules through the `Package.swift` target helpers and keep dependencies explicit. `target(_ type:name:...)` takes the layer from the top-level folder, puts sources in `<Layer>/<Name>/Sources` and tests in `<Layer>/<Name>/Tests`, and names the test target `<Name>Tests`. Use `hasTests: false` for a target without tests and link it from `AllTargetsTests`.
+- `Package.swift` refuses to load when a rule is broken: `TargetType.validDependencies` decides which layers each layer may import (UI only Core, Model and UI; Data never Domain; only Features both UI and Domain), and `validateNoTestDependenciesInAppTargets` stops production targets from depending on any target whose name contains "fake" or "test".
+- App wiring: `Example/QuranEngineApp/Classes/Container.swift` creates the concrete services, `SceneDelegate` passes them to `LaunchBuilder`, and `AppStructureFeature` hosts the other features. Features get their services through `Features/AppDependencies`; `AppDependenciesFake` stands in for it in tests.
 - Prefer extending existing services/builders over creating parallel abstractions.
 - Keep feature entry points in `*Builder` types; dependency wiring belongs in builders/container, not views.
 - Pass dependencies directly to view-model initializers; do not introduce nested `Deps` or dependency-bag types.
